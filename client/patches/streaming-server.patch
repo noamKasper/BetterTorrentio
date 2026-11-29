@@ -1,0 +1,20 @@
+diff --git a/src/App/SearchParamsHandler.js b/src/App/SearchParamsHandler.js
+index c6b4668..a564b47 100644
+--- a/src/App/SearchParamsHandler.js
++++ b/src/App/SearchParamsHandler.js
+@@ -12,2 +12,4 @@ const DEFAULT_STREAMING_SERVER_URLS = new Set([
+ ]);
++// BetterTorrentio: its launcher forwards streaming requests sent to this address to the default streaming server.
++const BETTER_TORRENTIO_ORIGIN = 'http://127.0.0.1:11580';
+ const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost']);
+@@ -122,2 +124,10 @@ const SearchParamsHandler = () => {
+ 
++    // Runs whenever the setting changes, because signing in resets it. Other servers chosen by the user are kept.
++    React.useEffect(() => {
++        if (window.location.origin === BETTER_TORRENTIO_ORIGIN &&
++            DEFAULT_STREAMING_SERVER_URLS.has(normalize(profile.settings.streamingServerUrl))) {
++            apply(`${BETTER_TORRENTIO_ORIGIN}/`, { save: false, notify: false });
++        }
++    }, [apply, profile.settings.streamingServerUrl]);
++
+     return requested !== null ?
