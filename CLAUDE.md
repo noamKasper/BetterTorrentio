@@ -116,6 +116,14 @@ list. Before relying on a patch check, confirm that the patch isn't empty: an em
   restore it on uninstall. An empty backup means there was no file. Don't overwrite a Linux shortcut changed since then.
 - Never change Stremio's own files. On Linux, a user shortcut with the same ID overrides the system one. It needs
   `DBusActivatable=false`, or the desktop skips `Exec`. Keep `MimeType` and `%u` for `stremio://` links.
+- On Linux, uninstalling leaves a **link to the system shortcut** in the user's folder. Don't simply delete our file.
+  GLib's search index for each folder leaves out shortcuts that were overridden when it was built. Removing the override
+  doesn't rebuild the system folder's index, so GNOME's app grid shows Stremio but search doesn't. This affects anyone
+  who logs in with BetterTorrentio installed. Don't use a copy: it would go out of date and outlive Stremio. The
+  installer must not save this link as the user's original.
+- Test shortcut changes in GNOME Shell itself (`--headless --unsafe-mode` in a container, using `Shell.AppSystem.search`
+  and `lookup_app` through `Eval`), and start it **with BetterTorrentio already installed**. `Gio.AppInfo.get_all()`
+  and new processes don't show this bug.
 - macOS gets a separate `.command` file, because the Dock and Launchpad open the app itself.
 
 ## Known Stremio messages

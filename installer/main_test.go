@@ -176,14 +176,48 @@ func TestInstallReplacesTheShortcut(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if readTest(target) != "missing" || readTest(shortcut) != "missing" {
-		t.Error("uninstall left files behind")
+	system := filepath.Join(home, "system", "applications", "com.stremio.Stremio.desktop")
+	if link, err := os.Readlink(shortcut); readTest(target) != "missing" || err != nil || link != system {
+		t.Errorf("after uninstalling: program %v, link %q, %v", readTest(target) != "missing", link, err)
 	}
 	if readTest(keep) == "missing" {
 		t.Error("uninstall removed a file it did not create")
 	}
 	if readTest(filepath.Join(home, "system", "applications", "com.stremio.Stremio.desktop")) != originalEntry {
 		t.Error("Stremio's own shortcut was changed")
+	}
+}
+
+func TestLinkFromUninstallIsNotSavedAsTheOriginal(t *testing.T) {
+	home, fake, shortcut := shortcutHome(t)
+	system := filepath.Join(home, "system", "applications", "com.stremio.Stremio.desktop")
+	for range 2 {
+		if err := install(fake, ""); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(readTest(shortcut), shortcutMark) || readTest(system) != originalEntry {
+			t.Fatal("the link was followed instead of replaced")
+		}
+		if err := uninstall(); err != nil {
+			t.Fatal(err)
+		}
+		if link, _ := os.Readlink(shortcut); link != system {
+			t.Fatalf("expected a link, got %q with %q", link, readTest(shortcut))
+		}
+	}
+
+	// The link stops working when Stremio is removed, and must still not count as the user's shortcut.
+	if err := os.Remove(system); err != nil {
+		t.Fatal(err)
+	}
+	if err := install(fake, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := uninstall(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(shortcut); !os.IsNotExist(err) {
+		t.Error("a shortcut was left without Stremio:", err)
 	}
 }
 
@@ -378,10 +412,11 @@ func TestUninstallReopensStremioNormallyOnlyIfItWasOpen(t *testing.T) {
 				t.Errorf("commands: %q, want %q", got, test.log)
 			}
 			target, _ := installedProgram()
-			for _, path := range []string{target, shortcut} {
-				if _, err := os.Stat(path); (err == nil) != test.fails {
-					t.Errorf("%s: %v", path, err)
-				}
+			if _, err := os.Stat(target); (err == nil) != test.fails {
+				t.Error("program:", err)
+			}
+			if strings.Contains(readTest(shortcut), shortcutMark) != test.fails {
+				t.Error("shortcut:", readTest(shortcut))
 			}
 			var want []string
 			if test.reopen {
@@ -434,7 +469,7 @@ func TestUninstallWhenStremioIsNotFound(t *testing.T) {
 	if err := uninstallAndReopen(missing, ""); err != nil {
 		t.Error(err)
 	}
-	if readTest(shortcut) != "missing" || len(*started) != 0 {
+	if strings.Contains(readTest(shortcut), shortcutMark) || len(*started) != 0 {
 		t.Error("not uninstalled, or Stremio was opened")
 	}
 }

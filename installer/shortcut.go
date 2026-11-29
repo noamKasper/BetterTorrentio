@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -63,7 +64,7 @@ func shortcutPaths() ([]string, error) {
 	// A shortcut in the user's folder replaces the system shortcut with the same name.
 	name := linuxShortcuts[0]
 	for _, candidate := range linuxShortcuts {
-		if systemShortcut(candidate) != "" {
+		if systemShortcutPath(candidate) != "" {
 			name = candidate
 			break
 		}
@@ -106,9 +107,13 @@ func replaceShortcut(path string, write func(temporary string) error) error {
 	}
 	backup := filepath.Join(dir, url.QueryEscape(path))
 	if _, err := os.Stat(backup); errors.Is(err, os.ErrNotExist) {
-		original, err := os.ReadFile(path)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+		var original []byte
+		// A link from an earlier uninstall is not the user's own shortcut, and its contents must not be saved.
+		if !isSystemLink(path) {
+			original, err = os.ReadFile(path)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
 		}
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
@@ -184,10 +189,29 @@ func restoreShortcut(path, backup string) error {
 	if err != nil {
 		return err
 	}
-	if len(original) == 0 {
-		return removeFile(path)
+	if len(original) > 0 {
+		return writeFile(path, original)
 	}
-	return writeFile(path, original)
+	if runtime.GOOS == "linux" {
+		// Only removing the file would hide Stremio from GNOME's search until the next login. GLib's search index for
+		// the system folder leaves out shortcuts that were replaced when it was made, and is not updated when a file
+		// in the user's folder is removed. A link, unlike a copy, stays up to date and shows nothing without Stremio.
+		if system := systemShortcutPath(filepath.Base(path)); system != "" {
+			return replaceFile(path, func(temporary string) error {
+				if err := removeFile(temporary); err != nil {
+					return err
+				}
+				return os.Symlink(system, temporary)
+			})
+		}
+	}
+	return removeFile(path)
+}
+
+// isSystemLink reports whether the file is a link to a system shortcut, even if that shortcut no longer exists.
+func isSystemLink(path string) bool {
+	target, err := os.Readlink(path)
+	return err == nil && slices.Contains(systemShortcutPaths(filepath.Base(path)), target)
 }
 
 // refreshShortcuts updates the list of apps that can open stremio:// links. Desktops also do this by themselves.
@@ -209,6 +233,24 @@ func writeShortcut(path, name string, app stremio, target string, arguments []st
 
 // systemShortcut returns the contents of a shortcut installed with Stremio, or "" if there is none.
 func systemShortcut(name string) string {
+	data, err := os.ReadFile(systemShortcutPath(name))
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func systemShortcutPath(name string) string {
+	for _, path := range systemShortcutPaths(name) {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			return path
+		}
+	}
+	return ""
+}
+
+// systemShortcutPaths returns every place where a shortcut can be installed with Stremio.
+func systemShortcutPaths(name string) []string {
 	dirs := os.Getenv("XDG_DATA_DIRS")
 	if dirs == "" {
 		dirs = "/usr/local/share:/usr/share"
@@ -217,12 +259,13 @@ func systemShortcut(name string) string {
 	if home, err := os.UserHomeDir(); err == nil {
 		candidates = append([]string{filepath.Join(xdgDataHome(home), "flatpak", "exports", "share")}, candidates...)
 	}
+	var paths []string
 	for _, dir := range candidates {
-		if data, err := os.ReadFile(filepath.Join(dir, "applications", name)); err == nil {
-			return string(data)
+		if filepath.IsAbs(dir) {
+			paths = append(paths, filepath.Join(dir, "applications", name))
 		}
 	}
-	return ""
+	return paths
 }
 
 // desktopEntry keeps Stremio's name, icon and link support, but opens this program.
