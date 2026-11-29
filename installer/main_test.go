@@ -222,6 +222,40 @@ func TestUninstallRestoresTheUsersShortcut(t *testing.T) {
 	}
 }
 
+func TestInstallDoesNotOpenStremio(t *testing.T) {
+	if err := checkUI(); err != nil {
+		t.Skip("needs the built UI, which build.sh adds:", err)
+	}
+	home, fake, shortcut := shortcutHome(t)
+	opened := filepath.Join(home, "opened")
+	writeTest(t, fake, "#!/bin/sh\n: > '"+opened+"'\n", 0o755)
+	// Without a command, it must install too.
+	for _, args := range [][]string{{"install", "-stremio", fake}, {"-stremio", fake}} {
+		if err := dispatch(args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if readTest(shortcut) == "missing" {
+		t.Error("nothing was installed")
+	}
+	if readTest(opened) != "missing" {
+		t.Error("installing opened Stremio")
+	}
+}
+
+func TestTorrentioLinkIsOnlyForAddon(t *testing.T) {
+	for _, command := range []string{"install", "run"} {
+		err := dispatch([]string{command, "-torrentio", "https://torrentio.strem.fun/SECRET/manifest.json"})
+		if err == nil || strings.Contains(err.Error(), "SECRET") {
+			t.Error(command, "returned", err)
+		}
+	}
+	if err := dispatch([]string{"addon", "-torrentio", "https://example.com/SECRET"}); err == nil ||
+		!strings.Contains(err.Error(), "torrentio.strem.fun") || strings.Contains(err.Error(), "SECRET") {
+		t.Error("addon returned", err)
+	}
+}
+
 func TestShortcutWithoutAnOriginal(t *testing.T) {
 	entry := desktopEntry("", "/bt", []string{"run"})
 	if !strings.Contains(entry, "Name=Stremio\n") || !strings.Contains(entry, "Exec=\"/bt\" \"run\" %u\n") {

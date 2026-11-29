@@ -25,17 +25,17 @@ const usage = `BetterTorrentio: Stremio with filters in the Torrentio stream lis
 
 Usage: bettertorrentio [command] [options]
 
-  install     replace Stremio's shortcut, then open Stremio on the Torrentio install page (default)
+  install     install or update, and replace Stremio's shortcut, without opening Stremio (default)
+  addon       open Stremio on the Torrentio install page
   run [LINK]  open Stremio with the filters, and an optional stremio:// link
   serve       only serve the UI, for use in a browser on this computer
   uninstall   remove this program and restore Stremio's shortcut
 
-Options for install, run:
+Options for install, addon and run:
   -stremio PATH      Stremio program to use instead of the detected one
   -ui-flag FLAG      option that program uses to load a UI (--url or --webui-url)
-  -torrentio URL     Torrentio manifest link to offer (install only). It may contain a debrid key;
+  -torrentio URL     Torrentio manifest link to offer (addon only). It may contain a debrid key;
                      it is not saved by this program
-  -no-launch         do not open Stremio after installing (install only)
 `
 
 func main() {
@@ -45,6 +45,7 @@ func main() {
 		pauseIfDoubleClicked()
 		os.Exit(1)
 	}
+	pauseIfDoubleClicked()
 }
 
 func dispatch(args []string) error {
@@ -56,8 +57,10 @@ func dispatch(args []string) error {
 	flags.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	program := flags.String("stremio", "", "")
 	uiFlag := flags.String("ui-flag", "", "")
-	torrentio := flags.String("torrentio", defaultManifest, "")
-	noLaunch := flags.Bool("no-launch", false, "")
+	torrentio := defaultManifest
+	if command == "addon" {
+		flags.StringVar(&torrentio, "torrentio", torrentio, "")
+	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -80,18 +83,14 @@ func dispatch(args []string) error {
 	case "uninstall":
 		return uninstall()
 	case "install":
-		page, err := addonPage(*torrentio)
-		if err != nil {
-			return err
-		}
 		if err := checkUI(); err != nil {
 			return err
 		}
-		if err := install(*program, *uiFlag); err != nil {
+		return install(*program, *uiFlag)
+	case "addon":
+		page, err := addonPage(torrentio)
+		if err != nil {
 			return err
-		}
-		if *noLaunch {
-			return nil
 		}
 		return run(*program, *uiFlag, page, "")
 	case "run":
@@ -203,7 +202,7 @@ func runUntilExit(command *exec.Cmd) error {
 	}
 }
 
-// A console opened by double-clicking on Windows closes before its error can be read.
+// A console opened by double-clicking on Windows closes before its messages can be read.
 func pauseIfDoubleClicked() {
 	if runtime.GOOS == "windows" && len(os.Args) == 1 {
 		fmt.Fprint(os.Stderr, "Press Enter to close.")

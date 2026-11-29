@@ -55,6 +55,7 @@ func install(program, uiFlag string) error {
 		return err
 	}
 	fmt.Println("Installed. Shortcut:", strings.Join(shortcuts, ", "))
+	fmt.Println("Open Stremio from this shortcut. If Stremio is open now, quit it completely first (including its tray icon).")
 	return nil
 }
 
