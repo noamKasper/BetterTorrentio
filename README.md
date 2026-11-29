@@ -71,8 +71,8 @@ Versions before v5.1.0 aren't supported. The build stops if the patches don't fi
 
 ### 1. Install BetterTorrentio
 
-[Install Stremio](https://www.stremio.com/downloads) first. If it's open, quit it completely, including its tray icon.
-Then run the program for your system. Use `amd64` for Intel or AMD processors, or `arm64` for ARM, including Apple
+[Install Stremio](https://www.stremio.com/downloads) first, then run the program for your system. If Stremio is open, the
+installer closes it and reopens it when finished, so stop any video first. Use `amd64` for Intel or AMD processors, or `arm64` for ARM, including Apple
 silicon.
 
 | System | Program |
@@ -95,8 +95,9 @@ You may need to sign in the first time.
 
 ### 3. Add Torrentio
 
-Skip this step if you already have Torrentio. Otherwise, quit Stremio and run the same program with `addon`, then choose
-**Install** in Stremio:
+Skip this step if you already have Torrentio. Otherwise, run the same program with `addon`. It opens Torrentio's install
+page in Stremio, restarting Stremio if it's already open. You can then close the terminal. In Stremio, choose
+**Install**:
 
 ```sh
 ./dist/bettertorrentio-linux-amd64 addon
@@ -121,7 +122,7 @@ restores your saved settings, and **Show all** clears the filters.
 
 ### Update or uninstall
 
-Quit Stremio before updating or uninstalling. To update, get the latest code, build it and run the new program:
+To update, get the latest code, build it and run the new program:
 
 ```sh
 git pull
@@ -129,7 +130,8 @@ git pull
 ./dist/bettertorrentio-linux-amd64
 ```
 
-To uninstall BetterTorrentio and restore Stremio's original shortcut:
+To uninstall BetterTorrentio and restore Stremio's original shortcut, run the command below. If Stremio is open, it
+closes and then reopens without the filters:
 
 ```sh
 ./dist/bettertorrentio-linux-amd64 uninstall
@@ -146,6 +148,7 @@ Add these after the program name:
 | `run` | Opens Stremio with the filters and shows its messages in the terminal |
 | `serve` | Makes the UI available to a browser on this computer. Torrents still need Stremio's streaming server |
 | `addon -torrentio URL` | Opens the install page for your own Torrentio link |
+| `addon -foreground` | Opens the install page, but stays in the terminal and shows Stremio's messages |
 | `install -stremio PATH` | Installs using a Stremio program that wasn't found automatically |
 | `help` | Shows all commands and options |
 

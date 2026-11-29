@@ -11,7 +11,7 @@ and run it. **Put development notes, test results and debugging findings here, n
 | `client/patches/` | Small edits to stremio-web: `streams.patch` (`Streams.tsx`) and `streaming-server.patch` (`SearchParamsHandler.js`) |
 | `client/tests/` | Filter rule tests, run with `node --test` during the Docker build |
 | `client/Dockerfile` | Applies the patches, runs the filter tests, lints `Streams/` and builds the UI |
-| `installer/` | Go program: CLI (`main.go`), UI server and streaming proxy (`server.go`), app detection (`platform.go`), shortcuts (`shortcut.go`), install and uninstall (`install.go`) |
+| `installer/` | Go program: CLI (`main.go`), UI server and streaming proxy (`server.go`), app detection (`platform.go`), shortcuts (`shortcut.go`), install and uninstall (`install.go`), closing and reopening Stremio (`restart.go`, `detached_*.go`) |
 | `build.sh` | Builds everything. `.build/` and `dist/` are generated and ignored by git |
 
 `../stremio-web` is a separate upstream clone. `build.sh` only reads it. Don't edit it: change the overlay or patches.
@@ -40,6 +40,9 @@ list. Before relying on a patch check, confirm that the patch isn't empty: an em
   before any command that could open it, because it may have closed since the last check.
 - Test launching with a stand-in program (`-stremio PATH`, or a fake `flatpak` in `PATH`). Test installing with
   `XDG_DATA_HOME` set to a temporary folder.
+- **`install`, `addon` and `uninstall` close Stremio.** Don't run them on the user's computer without asking. Launcher tests
+  must use `fakeSystem`, which replaces every command that can find, close or open Stremio. It also replaces
+  `startDetached` and `launcherRunning`: the tests install a copy of the test program, so really reopening it would run the tests in a loop.
 - Run browser tests in a container. The port is fixed, so tests on the host conflict with a running launcher.
 - **A normal browser can't test desktop playback.** It can play a stream URL directly, but the desktop app always goes
   through `withStreamingServer`. Simulate `window.chrome.webview` and check the `loadfile` command sent to mpv.
@@ -97,7 +100,18 @@ list. Before relying on a patch check, confirm that the patch isn't empty: an em
 
 ### Installer
 
-- **`install` must never open Stremio**, by the user's choice. `addon` opens Torrentio's install page.
+- **`install` and `uninstall` reopen Stremio only if it was already open**, by the user's choice. Otherwise they must
+  not open it. `addon` always opens Torrentio's install page. All three close an open Stremio first.
+- After `uninstall`, open the normal app **without a UI address**, because the launcher is gone. If Stremio is open but
+  its program can't be found, stop before closing it. If it's closed, uninstalling must work even without Stremio.
+- `install`, `addon` and `uninstall` start Stremio **fully detached from the terminal**, by the user's choice: in its own session,
+  with no input or output. Then they check that the launcher started (or Stremio, after `uninstall`), because errors
+  aren't shown. `addon` starts
+  itself with `-foreground`, which must stay there, or it would keep starting new copies. `run` stays in the terminal.
+- Check everything possible before closing Stremio, and reopen it even if installing or uninstalling fails.
+- Ask Stremio to quit, and force it only if that fails. On the Flatpak, use the `quit` action: closing the window can
+  leave it in the tray. Then wait for ports 11580 and 11470. If the old streaming server is still running, the new one
+  uses another port and videos don't play.
 - **Replace Stremio's shortcut instead of adding another one**, by the user's choice. Save the original once and
   restore it on uninstall. An empty backup means there was no file. Don't overwrite a Linux shortcut changed since then.
 - Never change Stremio's own files. On Linux, a user shortcut with the same ID overrides the system one. It needs

@@ -2,15 +2,18 @@ package main
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 )
 
 func TestAddonPage(t *testing.T) {
@@ -222,24 +225,333 @@ func TestUninstallRestoresTheUsersShortcut(t *testing.T) {
 	}
 }
 
-func TestInstallDoesNotOpenStremio(t *testing.T) {
+// fakeSystem replaces every command that could find, close or open the real Stremio. Its state is in files:
+// "running" exists while Stremio is open, and "ignore-quit" and "ignore-kill" make it refuse to close.
+func fakeSystem(t *testing.T) (bin string, started *[]string) {
+	t.Helper()
+	bin = t.TempDir()
+	for name, script := range map[string]string{
+		"flatpak": `case "$1" in
+info) exit 0 ;;
+ps) [ ! -e "$D/running" ] || echo ` + flatpakID + ` ;;
+kill) echo kill >> "$D/log"; [ -e "$D/ignore-kill" ] || $RM "$D/running" ;;
+run) shift; [ ! -e "$D/running" ] || echo "still running" >> "$D/log"; echo "open $*" >> "$D/log" ;;
+esac
+`,
+		"gapplication": `echo "$*" >> "$D/log"; [ -e "$D/ignore-quit" ] || $RM "$D/running"` + "\n",
+		"pgrep":        "exit 1\n",
+		"pkill":        `echo pkill >> "$D/log"` + "\n",
+		"notify-send":  "exit 0\n",
+	} {
+		writeTest(t, filepath.Join(bin, name), "#!/bin/sh\nD='"+bin+"'; RM='/bin/rm -f'\n"+script, 0o755)
+	}
+	t.Setenv("PATH", bin)
+	quit, force, port, launcher := quitTimeout, forceTimeout, portTimeout, launcherTimeout
+	start, running := startDetached, launcherRunning
+	t.Cleanup(func() {
+		quitTimeout, forceTimeout, portTimeout, launcherTimeout = quit, force, port, launcher
+		startDetached, launcherRunning = start, running
+	})
+	launcherTimeout = 300 * time.Millisecond
+	quitTimeout, forceTimeout, portTimeout = 300*time.Millisecond, 300*time.Millisecond, 300*time.Millisecond
+	started = &[]string{}
+	startDetached = func(program string, arguments ...string) error {
+		*started = append(*started, strings.Join(append([]string{program}, arguments...), " "))
+		writeTest(t, filepath.Join(bin, "running"), "", 0o644)
+		return nil
+	}
+	launcherRunning = func() bool { return len(*started) > 0 }
+	return bin, started
+}
+
+func TestInstallReopensStremioOnlyIfItWasOpen(t *testing.T) {
+	quit := "action " + flatpakID + " quit\n"
+	for _, test := range []struct {
+		name   string
+		files  []string
+		log    string
+		reopen bool
+		fails  bool
+	}{
+		{name: "closed", log: "missing"},
+		{name: "open", files: []string{"running"}, log: quit, reopen: true},
+		{name: "ignores quit", files: []string{"running", "ignore-quit"}, log: quit + "kill\n", reopen: true},
+		{name: "cannot be closed", files: []string{"running", "ignore-quit", "ignore-kill"}, log: quit + "kill\n", fails: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, _, shortcut := shortcutHome(t)
+			bin, started := fakeSystem(t)
+			for _, name := range test.files {
+				writeTest(t, filepath.Join(bin, name), "", 0o644)
+			}
+			err := installAndReopen("", "")
+			if (err != nil) != test.fails {
+				t.Fatal("returned", err)
+			}
+			if got := readTest(filepath.Join(bin, "log")); got != test.log {
+				t.Errorf("commands: %q, want %q", got, test.log)
+			}
+			if installed := readTest(shortcut) != "missing"; installed == test.fails {
+				t.Error("installed:", installed)
+			}
+			target, _ := installedProgram()
+			var want []string
+			if test.reopen {
+				want = []string{target + " run"}
+			}
+			if !slices.Equal(*started, want) {
+				t.Errorf("reopened %q, want %q", *started, want)
+			}
+		})
+	}
+}
+
+func TestInstallChecksBeforeClosingStremio(t *testing.T) {
+	home, _, _ := shortcutHome(t)
+	bin, started := fakeSystem(t)
+	writeTest(t, filepath.Join(bin, "running"), "", 0o644)
+	if err := installAndReopen(filepath.Join(home, "missing"), ""); err == nil {
+		t.Fatal("installed without Stremio")
+	}
+	if err := installAndReopen("", "--other"); err == nil {
+		t.Fatal("installed with an unknown UI flag")
+	}
+	if readTest(filepath.Join(bin, "log")) != "missing" || readTest(filepath.Join(bin, "running")) == "missing" || len(*started) != 0 {
+		t.Error("Stremio was closed for an install that could not work")
+	}
+}
+
+func TestFailedInstallStillReopensStremio(t *testing.T) {
+	home, _, _ := shortcutHome(t)
+	bin, started := fakeSystem(t)
+	// A file in place of the applications folder makes the shortcut step fail, after the program was copied.
+	writeTest(t, filepath.Join(home, "data", "applications"), "", 0o644)
+	writeTest(t, filepath.Join(bin, "running"), "", 0o644)
+	if err := installAndReopen("", ""); err == nil {
+		t.Fatal("the install should have failed")
+	}
+	target, _ := installedProgram()
+	if !slices.Equal(*started, []string{target + " run"}) {
+		t.Errorf("reopened %q", *started)
+	}
+
+	// Without an installed program, it opens Stremio itself.
+	home, _, _ = shortcutHome(t)
+	bin, started = fakeSystem(t)
+	writeTest(t, filepath.Join(home, "data", "bettertorrentio"), "", 0o644)
+	writeTest(t, filepath.Join(bin, "running"), "", 0o644)
+	if err := installAndReopen("", ""); err == nil {
+		t.Fatal("the install should have failed")
+	}
+	if want := filepath.Join(bin, "flatpak") + " run " + flatpakID; !slices.Equal(*started, []string{want}) {
+		t.Errorf("reopened %q, want %q", *started, want)
+	}
+}
+
+func TestUninstallReopensStremioNormallyOnlyIfItWasOpen(t *testing.T) {
+	quit := "action " + flatpakID + " quit\n"
+	for _, test := range []struct {
+		name   string
+		files  []string
+		log    string
+		reopen bool
+		fails  bool
+	}{
+		{name: "closed", log: "missing"},
+		{name: "open", files: []string{"running"}, log: quit, reopen: true},
+		{name: "ignores quit", files: []string{"running", "ignore-quit"}, log: quit + "kill\n", reopen: true},
+		{name: "cannot be closed", files: []string{"running", "ignore-quit", "ignore-kill"}, log: quit + "kill\n", fails: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, _, shortcut := shortcutHome(t)
+			bin, started := fakeSystem(t)
+			if err := install("", ""); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range test.files {
+				writeTest(t, filepath.Join(bin, name), "", 0o644)
+			}
+			if err := uninstallAndReopen("", ""); (err != nil) != test.fails {
+				t.Fatal("returned", err)
+			}
+			if got := readTest(filepath.Join(bin, "log")); got != test.log {
+				t.Errorf("commands: %q, want %q", got, test.log)
+			}
+			target, _ := installedProgram()
+			for _, path := range []string{target, shortcut} {
+				if _, err := os.Stat(path); (err == nil) != test.fails {
+					t.Errorf("%s: %v", path, err)
+				}
+			}
+			var want []string
+			if test.reopen {
+				// No UI address: the launcher that served it is gone.
+				want = []string{filepath.Join(bin, "flatpak") + " run " + flatpakID}
+			}
+			if !slices.Equal(*started, want) {
+				t.Errorf("reopened %q, want %q", *started, want)
+			}
+		})
+	}
+}
+
+func TestFailedUninstallStillReopensStremio(t *testing.T) {
+	shortcutHome(t)
+	bin, started := fakeSystem(t)
+	// A folder with contents in place of the program cannot be removed as a file.
+	target, _ := installedProgram()
+	writeTest(t, filepath.Join(target, "file"), "", 0o644)
+	writeTest(t, filepath.Join(bin, "running"), "", 0o644)
+	if err := uninstallAndReopen("", ""); err == nil {
+		t.Fatal("the uninstall should have failed")
+	}
+	if len(*started) != 1 {
+		t.Errorf("reopened %q", *started)
+	}
+}
+
+func TestUninstallWhenStremioIsNotFound(t *testing.T) {
+	_, _, shortcut := shortcutHome(t)
+	bin, started := fakeSystem(t)
+	if err := install("", ""); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(bin, "missing")
+
+	// Open, but it could not be opened again: change nothing.
+	writeTest(t, filepath.Join(bin, "running"), "", 0o644)
+	if err := uninstallAndReopen(missing, ""); err == nil {
+		t.Error("closed a Stremio that cannot be reopened")
+	}
+	if readTest(filepath.Join(bin, "log")) != "missing" || readTest(shortcut) == "missing" || len(*started) != 0 {
+		t.Error("something was changed")
+	}
+
+	// Closed, such as after removing Stremio: uninstalling must still work.
+	if err := os.Remove(filepath.Join(bin, "running")); err != nil {
+		t.Fatal(err)
+	}
+	if err := uninstallAndReopen(missing, ""); err != nil {
+		t.Error(err)
+	}
+	if readTest(shortcut) != "missing" || len(*started) != 0 {
+		t.Error("not uninstalled, or Stremio was opened")
+	}
+}
+
+func TestStremioThatDoesNotReopenIsAnError(t *testing.T) {
+	fakeSystem(t)
+	startDetached = func(string, ...string) error { return nil }
+	if err := startNormally(stremio{program: "stremio"}); err == nil {
+		t.Error("expected an error")
+	}
+}
+
+func TestAddonClosesStremioFirst(t *testing.T) {
+	for _, test := range []struct {
+		files []string
+		log   string
+		fails bool
+	}{
+		{nil, "open " + flatpakID + " --url " + baseURL + "#/x\n", false},
+		{[]string{"running"}, "action " + flatpakID + " quit\nopen " + flatpakID + " --url " + baseURL + "#/x\n", false},
+		{[]string{"running", "ignore-quit", "ignore-kill"}, "action " + flatpakID + " quit\nkill\n", true},
+	} {
+		bin, _ := fakeSystem(t)
+		for _, name := range test.files {
+			writeTest(t, filepath.Join(bin, name), "", 0o644)
+		}
+		if err := launch("#/x", fstest.MapFS{}); (err != nil) != test.fails {
+			t.Error(test.files, "returned", err)
+		}
+		if got := readTest(filepath.Join(bin, "log")); got != test.log {
+			t.Errorf("%v: commands: %q, want %q", test.files, got, test.log)
+		}
+	}
+}
+
+func TestAddonRunsInTheBackground(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := "https://torrentio.strem.fun/sort=size/manifest.json"
+	for _, open := range []bool{false, true} {
+		bin, started := fakeSystem(t)
+		wantLog := "missing"
+		if open {
+			writeTest(t, filepath.Join(bin, "running"), "", 0o644)
+			wantLog = "action " + flatpakID + " quit\n"
+		}
+		if err := addonInBackground("", oldUIFlag, link); err != nil {
+			t.Fatal(err)
+		}
+		// The background program needs -foreground, or it would keep starting new ones.
+		want := self + " addon -foreground -torrentio " + link + " -ui-flag " + oldUIFlag
+		if !slices.Equal(*started, []string{want}) {
+			t.Errorf("started %q, want %q", *started, want)
+		}
+		if got := readTest(filepath.Join(bin, "log")); got != wantLog {
+			t.Errorf("commands: %q, want %q", got, wantLog)
+		}
+	}
+
+	bin, started := fakeSystem(t)
+	writeTest(t, filepath.Join(bin, "running"), "", 0o644)
+	if addonInBackground("", "", "https://example.com/manifest.json") == nil ||
+		addonInBackground(filepath.Join(bin, "missing"), "", link) == nil {
+		t.Error("invalid options were accepted")
+	}
+	if readTest(filepath.Join(bin, "log")) != "missing" || len(*started) != 0 {
+		t.Error("Stremio was closed or opened with invalid options")
+	}
+}
+
+func TestLauncherThatDoesNotStartIsAnError(t *testing.T) {
+	_, started := fakeSystem(t)
+	launcherRunning = func() bool { return false }
+	if err := startLauncher("bt", "run"); err == nil || len(*started) != 1 {
+		t.Error("returned", err, "after starting", *started)
+	}
+	*started = nil
+	launcherRunning = func() bool { return true }
+	if err := startLauncher("bt", "run"); err == nil || len(*started) != 0 {
+		t.Error("a port in use returned", err, "after starting", *started)
+	}
+}
+
+func TestClosingWaitsForTheOldServer(t *testing.T) {
+	bin, _ := fakeSystem(t)
+	portTimeout = 5 * time.Second
+	writeTest(t, filepath.Join(bin, "running"), "", 0o644)
+	listener, err := net.Listen("tcp", strings.TrimPrefix(streamingServer, "http://"))
+	if err != nil {
+		t.Skip("the port is in use:", err)
+	}
+	time.AfterFunc(500*time.Millisecond, func() { _ = listener.Close() })
+	started := time.Now()
+	if err := closeStremio(); err != nil {
+		t.Fatal(err)
+	}
+	if waited := time.Since(started); waited < 400*time.Millisecond || waited > 4*time.Second {
+		t.Error("waited", waited)
+	}
+}
+
+func TestInstallCommandDoesNotOpenAClosedStremio(t *testing.T) {
 	if err := checkUI(); err != nil {
 		t.Skip("needs the built UI, which build.sh adds:", err)
 	}
-	home, fake, shortcut := shortcutHome(t)
-	opened := filepath.Join(home, "opened")
-	writeTest(t, fake, "#!/bin/sh\n: > '"+opened+"'\n", 0o755)
 	// Without a command, it must install too.
-	for _, args := range [][]string{{"install", "-stremio", fake}, {"-stremio", fake}} {
+	for _, args := range [][]string{{"install"}, {}} {
+		_, _, shortcut := shortcutHome(t)
+		bin, started := fakeSystem(t)
 		if err := dispatch(args); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if readTest(shortcut) == "missing" {
-		t.Error("nothing was installed")
-	}
-	if readTest(opened) != "missing" {
-		t.Error("installing opened Stremio")
+		if readTest(shortcut) == "missing" || len(*started) != 0 || readTest(filepath.Join(bin, "log")) != "missing" {
+			t.Error(args, "opened", *started, readTest(filepath.Join(bin, "log")))
+		}
 	}
 }
 
@@ -291,13 +603,6 @@ run) echo "$@ $NODE_NO_WARNINGS" > "` + opened + `" ;;
 esac
 `
 	write("flatpak", strings.Replace(fake, "%s", "echo "+flatpakID, 1))
-	if err := launch("#/x", fstest.MapFS{}); err == nil || !strings.Contains(err.Error(), "already running") {
-		t.Fatal("expected a refusal, got", err)
-	}
-	if _, err := os.Stat(opened); !os.IsNotExist(err) {
-		t.Fatal("Stremio was opened although it was already running")
-	}
-
 	// The shortcut shows the open window or passes on a link, and does not choose a UI.
 	for link, want := range map[string]string{"": "run " + flatpakID, "stremio:///search": "run " + flatpakID + " stremio:///search"} {
 		target, err := findStremio("", "")

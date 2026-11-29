@@ -8,14 +8,12 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
-	"net"
 	"os"
 	"os/exec"
 	"os/signal"
 	"runtime"
 	"strings"
 	"syscall"
-	"time"
 )
 
 //go:embed all:web
@@ -25,17 +23,20 @@ const usage = `BetterTorrentio: Stremio with filters in the Torrentio stream lis
 
 Usage: bettertorrentio [command] [options]
 
-  install     install or update, and replace Stremio's shortcut, without opening Stremio (default)
-  addon       open Stremio on the Torrentio install page
+  install     install or update, and replace Stremio's shortcut (default). If Stremio is open, close it
+              first and reopen it afterwards
+  addon       open Stremio on the Torrentio install page in the background, closing it first if it is open
   run [LINK]  open Stremio with the filters, and an optional stremio:// link
   serve       only serve the UI, for use in a browser on this computer
-  uninstall   remove this program and restore Stremio's shortcut
+  uninstall   remove this program and restore Stremio's shortcut. If Stremio is open, close it first and
+              reopen it normally afterwards
 
-Options for install, addon and run:
+Options for install, addon, run and uninstall:
   -stremio PATH      Stremio program to use instead of the detected one
   -ui-flag FLAG      option that program uses to load a UI (--url or --webui-url)
   -torrentio URL     Torrentio manifest link to offer (addon only). It may contain a debrid key;
                      it is not saved by this program
+  -foreground        stay in the terminal and show Stremio's messages (addon only)
 `
 
 func main() {
@@ -57,8 +58,9 @@ func dispatch(args []string) error {
 	flags.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	program := flags.String("stremio", "", "")
 	uiFlag := flags.String("ui-flag", "", "")
-	torrentio := defaultManifest
+	torrentio, foreground := defaultManifest, false
 	if command == "addon" {
+		flags.BoolVar(&foreground, "foreground", false, "")
 		flags.StringVar(&torrentio, "torrentio", torrentio, "")
 	}
 	if err := flags.Parse(args); err != nil {
@@ -81,16 +83,22 @@ func dispatch(args []string) error {
 		fmt.Print(usage)
 		return nil
 	case "uninstall":
-		return uninstall()
+		return uninstallAndReopen(*program, *uiFlag)
 	case "install":
 		if err := checkUI(); err != nil {
 			return err
 		}
-		return install(*program, *uiFlag)
+		return installAndReopen(*program, *uiFlag)
 	case "addon":
 		page, err := addonPage(torrentio)
 		if err != nil {
 			return err
+		}
+		if !foreground {
+			if err := checkUI(); err != nil {
+				return err
+			}
+			return addonInBackground(*program, *uiFlag, torrentio)
 		}
 		return run(*program, *uiFlag, page, "")
 	case "run":
@@ -141,8 +149,10 @@ func open(target stremio, page, link string, files fs.FS) error {
 		if page == "" {
 			return showRunning(target, link)
 		}
-		return errors.New("Stremio is already running, so it would keep its current UI. " +
-			"Quit it completely (including its tray icon), then run this again")
+		// An open Stremio would ignore the page.
+		if err := closeStremio(); err != nil {
+			return err
+		}
 	}
 	server, err := startServer(files)
 	if err != nil {
@@ -167,9 +177,7 @@ func open(target stremio, page, link string, files fs.FS) error {
 
 // showRunning does what Stremio's own shortcut does when Stremio is already open, including in the tray.
 func showRunning(target stremio, link string) error {
-	if connection, err := net.DialTimeout("tcp", address, time.Second); err == nil {
-		_ = connection.Close()
-	} else {
+	if portFree(address) {
 		message := "Stremio is already open without the filters. To use them, quit it completely " +
 			"(including its tray icon), then open it again."
 		fmt.Println(message)

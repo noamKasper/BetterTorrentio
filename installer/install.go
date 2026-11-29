@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 func installedProgram() (string, error) {
@@ -33,30 +34,38 @@ func install(program, uiFlag string) error {
 	if err != nil {
 		return err
 	}
-	if err := copySelf(target); err != nil {
+	arguments, err := runArguments(program, uiFlag)
+	if err != nil {
 		return err
 	}
-	arguments := []string{"run"}
-	if program != "" {
-		path, err := exec.LookPath(program)
-		if err != nil {
-			return err
-		}
-		if path, err = filepath.Abs(path); err != nil {
-			return err
-		}
-		arguments = append(arguments, "-stremio", path)
-	}
-	if uiFlag != "" {
-		arguments = append(arguments, "-ui-flag", uiFlag)
+	if err := copySelf(target); err != nil {
+		return err
 	}
 	shortcuts, err := installShortcuts(app, target, arguments)
 	if err != nil {
 		return err
 	}
 	fmt.Println("Installed. Shortcut:", strings.Join(shortcuts, ", "))
-	fmt.Println("Open Stremio from this shortcut. If Stremio is open now, quit it completely first (including its tray icon).")
 	return nil
+}
+
+// runArguments are used by the shortcut, and to reopen Stremio after installing.
+func runArguments(program, uiFlag string) ([]string, error) {
+	arguments := []string{"run"}
+	if program != "" {
+		path, err := exec.LookPath(program)
+		if err != nil {
+			return nil, err
+		}
+		if path, err = filepath.Abs(path); err != nil {
+			return nil, err
+		}
+		arguments = append(arguments, "-stremio", path)
+	}
+	if uiFlag != "" {
+		arguments = append(arguments, "-ui-flag", uiFlag)
+	}
+	return arguments, nil
 }
 
 func copySelf(target string) error {
@@ -92,7 +101,12 @@ func copySelf(target string) error {
 	if err := os.Chmod(temporary.Name(), 0o755); err != nil {
 		return err
 	}
-	return os.Rename(temporary.Name(), target)
+	// On Windows, the earlier launcher can keep its file locked for a moment after it closes.
+	waitUntil(3*time.Second, func() bool {
+		err = os.Rename(temporary.Name(), target)
+		return err == nil || runtime.GOOS != "windows"
+	})
+	return err
 }
 
 func uninstall() error {
@@ -104,7 +118,10 @@ func uninstall() error {
 		return err
 	}
 	// Remove only files this program created, never a whole folder tree.
-	if err := removeFile(target); err != nil {
+	if waitUntil(3*time.Second, func() bool {
+		err = removeFile(target)
+		return err == nil || runtime.GOOS != "windows" // Its file can stay locked for a moment after it closes.
+	}); err != nil {
 		return fmt.Errorf("Stremio's shortcut was restored, but %s could not be deleted "+
 			"(on Windows, run uninstall from the downloaded file instead): %w", target, err)
 	}

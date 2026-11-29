@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -42,10 +43,19 @@ func (app stremio) forwardArguments(link string) []string {
 
 // notify shows a message when there is no terminal, such as after using the shortcut on Linux.
 func notify(message string) {
-	info, err := os.Stderr.Stat()
-	if runtime.GOOS == "linux" && (err != nil || info.Mode()&os.ModeCharDevice == 0) {
+	if runtime.GOOS == "linux" && !hasTerminal() {
 		_ = exec.Command("notify-send", "--app-name=Stremio", "BetterTorrentio", message).Run()
 	}
+}
+
+func hasTerminal() bool {
+	info, err := os.Stderr.Stat()
+	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	// Programs started in the background use this, and it looks like a terminal.
+	null, err := os.Stat(os.DevNull)
+	return err != nil || !os.SameFile(info, null)
 }
 
 func defaultUIFlag(goos string) string {
@@ -106,22 +116,40 @@ func knownLocations() []string {
 }
 
 func stremioRunning() bool {
-	switch runtime.GOOS {
-	case "windows":
-		output, err := exec.Command("tasklist", "/FO", "CSV", "/NH").Output()
-		list := strings.ToLower(string(output))
-		return err == nil && (strings.Contains(list, `"stremio-shell-ng.exe"`) || strings.Contains(list, `"stremio.exe"`))
-	case "linux":
-		if output, err := exec.Command("flatpak", "ps", "--columns=application").Output(); err == nil {
-			for _, line := range strings.Fields(string(output)) {
-				if line == flatpakID {
-					return true
-				}
-			}
-		}
-		return exec.Command("pgrep", "-x", "stremio").Run() == nil
+	if runtime.GOOS == "windows" {
+		return len(runningWindowsPrograms()) > 0
 	}
-	return exec.Command("pgrep", "-ix", "stremio").Run() == nil
+	return flatpakRunning() || exec.Command("pgrep", processMatch(), "stremio").Run() == nil
+}
+
+// processMatch is the pgrep and pkill option for an exact name. On macOS, the name can start with a capital letter.
+func processMatch() string {
+	if runtime.GOOS == "linux" {
+		return "-x"
+	}
+	return "-ix"
+}
+
+func flatpakRunning() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	output, err := exec.Command("flatpak", "ps", "--columns=application").Output()
+	return err == nil && slices.Contains(strings.Fields(string(output)), flatpakID)
+}
+
+func runningWindowsPrograms() []string {
+	output, err := exec.Command("tasklist", "/FO", "CSV", "/NH").Output()
+	if err != nil {
+		return nil
+	}
+	var running []string
+	for _, name := range []string{"stremio-shell-ng.exe", "stremio.exe"} {
+		if strings.Contains(strings.ToLower(string(output)), `"`+name+`"`) {
+			running = append(running, name)
+		}
+	}
+	return running
 }
 
 func dataDir() (string, error) {
