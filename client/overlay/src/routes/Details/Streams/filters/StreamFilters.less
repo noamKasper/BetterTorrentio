@@ -1,0 +1,186 @@
+// Copyright (C) 2017-2026 Smart code 203358507
+
+@import (reference) '../../variables.less';
+
+.stream-filters {
+    margin-top: 0.5rem;
+    color: var(--primary-foreground-color);
+    font-size: 0.875rem;
+
+    .toggle {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        min-height: 2.75rem;
+        padding: 0.5rem 1.125rem;
+        border-radius: 1.375rem;
+        background-color: var(--overlay-color);
+
+        &:hover,
+        &:focus-visible {
+            background-color: @overlay-hover;
+        }
+
+        .summary {
+            flex: 1;
+            min-width: 0;
+            font-weight: 600;
+            line-height: 1.25rem;
+            overflow-wrap: anywhere;
+        }
+    }
+
+    .count {
+        flex: none;
+        color: @text-secondary;
+    }
+
+    .panel {
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+        padding: 0.875rem 0.25rem 0.25rem;
+    }
+
+    .tabs {
+        display: flex;
+        gap: 0.25rem;
+        padding: 0.25rem;
+        border-radius: 1.25rem;
+        background-color: var(--overlay-color);
+
+        .tab {
+            flex: 1;
+            padding: 0.5rem;
+            border-radius: 1rem;
+            text-align: center;
+            color: @text-secondary;
+
+            &:hover,
+            &:focus-visible {
+                background-color: @overlay-hover;
+            }
+
+            &.selected {
+                color: var(--primary-foreground-color);
+                font-weight: 600;
+                background-color: @overlay-strong;
+            }
+        }
+    }
+
+    .hint {
+        line-height: 1.25rem;
+        color: @text-secondary;
+    }
+
+    // Scrolls by itself, so long lists leave room for the results and the buttons below.
+    .settings {
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+        max-height: calc(var(--dynamic-viewport-height) * 0.4);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+
+        > * {
+            flex: none;
+        }
+    }
+
+    .field {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+
+        .field-input {
+            flex: none;
+            width: 7rem;
+            height: 2.5rem;
+            padding: 0 0.875rem;
+            border: 1px solid transparent;
+            border-radius: 0.75rem;
+            color: var(--primary-foreground-color);
+            background-color: var(--overlay-color);
+
+            &:focus {
+                border-color: var(--primary-accent-color);
+            }
+
+            &.invalid {
+                border-color: @live-color;
+            }
+        }
+    }
+
+    .section {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+
+        .section-toggle {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            min-height: 2.5rem;
+            padding: 0 0.875rem;
+            border-radius: 0.75rem;
+            background-color: var(--overlay-color);
+
+            &:hover,
+            &:focus-visible {
+                background-color: @overlay-hover;
+            }
+
+            .section-label {
+                flex: 1;
+            }
+        }
+    }
+
+    .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+    }
+
+    .chip {
+        display: flex;
+        align-items: center;
+        min-height: 2.25rem;
+        padding: 0 0.875rem;
+        border: 1px solid transparent;
+        border-radius: 1.125rem;
+        background-color: var(--overlay-color);
+
+        &:hover,
+        &:focus-visible {
+            background-color: @overlay-strong;
+        }
+
+        &.show {
+            color: @text-tertiary;
+            text-decoration: line-through;
+        }
+
+        &.pick,
+        &.single {
+            color: @text-secondary;
+        }
+
+        &.selected {
+            color: var(--primary-foreground-color);
+            border-color: var(--primary-accent-color);
+            text-decoration: none;
+        }
+    }
+
+    .error {
+        color: lighten(@live-color, 20%);
+    }
+
+    .saved {
+        color: @text-secondary;
+    }
+}

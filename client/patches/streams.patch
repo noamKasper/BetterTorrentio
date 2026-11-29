@@ -1,0 +1,51 @@
+diff --git a/src/routes/Details/Streams/Streams.tsx b/src/routes/Details/Streams/Streams.tsx
+index 85a4f20..82a86ba 100644
+--- a/src/routes/Details/Streams/Streams.tsx
++++ b/src/routes/Details/Streams/Streams.tsx
+@@ -20,2 +20,5 @@ import Stream from './Stream';
+ import useStreamsByAddon from './useStreamsByAddon';
++import StreamFilters from './filters/StreamFilters';
++import useStreamFilters from './filters/useStreamFilters';
++import { TORRENTIO_ID, filterGroups } from './filters/streamFilters';
+ import styles from './Streams.less';
+@@ -40,3 +43,7 @@ const Streams = ({ streams, video, type, canMarkWatched, title, onBack, onEpisod
+     const { openVideos } = useEpisodeNavigation();
+-    const { groups, loadingCount, total } = useStreamsByAddon(streams);
++    const { groups: receivedGroups, loadingCount, total } = useStreamsByAddon(streams);
++    const streamFilters = useStreamFilters(type);
++    const torrentio = useMemo(() => filterGroups(receivedGroups, streamFilters.filters), [receivedGroups, streamFilters.filters]);
++    const groups = torrentio.groups;
++    const visibleTotal = groups.reduce((sum, { streams }) => sum + streams.length, 0);
+     const [selectedAddon, setSelectedAddon] = useState(ALL_ADDONS_KEY);
+@@ -56,3 +63,3 @@ const Streams = ({ streams, video, type, canMarkWatched, title, onBack, onEpisod
+         return [
+-            { value: ALL_ADDONS_KEY, label: t('ALL_ADDONS'), count: total },
++            { value: ALL_ADDONS_KEY, label: t('ALL_ADDONS'), count: visibleTotal },
+             ...groups.map(({ addon, streams }) => ({
+@@ -63,3 +70,3 @@ const Streams = ({ streams, video, type, canMarkWatched, title, onBack, onEpisod
+         ];
+-    }, [groups, total, t]);
++    }, [groups, visibleTotal, t]);
+ 
+@@ -141,2 +148,8 @@ const Streams = ({ streams, video, type, canMarkWatched, title, onBack, onEpisod
+             <div className={classNames(styles['loading-line'], { [styles['active']]: loadingCount > 0 })} role={'status'} aria-label={loadingCount > 0 ? loadingLabel : undefined} aria-hidden={loadingCount === 0} />
++            {
++                streams.some(({ addon }) => addon.manifest.id === TORRENTIO_ID) ?
++                    <StreamFilters state={streamFilters} shown={torrentio.shown} total={torrentio.total} />
++                    :
++                    null
++            }
+         </React.Fragment>
+@@ -172,3 +185,11 @@ const Streams = ({ streams, video, type, canMarkWatched, title, onBack, onEpisod
+                                 {
+-                                    visibleGroups.map(({ addon, streams }) => (
++                                    visibleGroups.every(({ streams }) => streams.length === 0) ?
++                                        <div className={styles['message']}>
++                                            <Message label={t('BETTER_TORRENTIO_NO_MATCH', { defaultValue: 'No streams match your filters' })} />
++                                        </div>
++                                        :
++                                        null
++                                }
++                                {
++                                    visibleGroups.filter(({ streams }) => streams.length > 0).map(({ addon, streams }) => (
+                                         <section key={addon.transportUrl} className={styles['group']} aria-label={addon.manifest.name}>
